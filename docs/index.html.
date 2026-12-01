@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fire spread, January 2025: Palisades and Eaton</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root { --ink:#1d2327; --paper:#f7f6f3; --pal:#c2410c; --eat:#1d4ed8; }
+  html,body { height:100%; margin:0; font-family: Georgia, "Times New Roman", serif; color:var(--ink); }
+  #map { position:absolute; inset:0 0 96px 0; }
+  #bar { position:absolute; left:0; right:0; bottom:0; height:96px; background:var(--paper);
+         border-top:1px solid #d6d3cc; padding:12px 16px; box-sizing:border-box; }
+  #bar .row { display:flex; gap:12px; align-items:center; }
+  #clock { font-size:1.05rem; min-width:15ch; }
+  input[type=range] { flex:1; }
+  button { font:inherit; padding:6px 14px; border:1px solid var(--ink); background:#fff; cursor:pointer; }
+  button:focus-visible, input:focus-visible { outline:3px solid #f59e0b; outline-offset:2px; }
+  #legend { font-size:.85rem; margin-top:8px; }
+  #legend span { display:inline-block; width:10px; height:10px; border-radius:50%; margin:0 4px 0 12px; }
+  #msg { position:absolute; z-index:1000; top:12px; left:50px; right:12px; background:#fff3cd;
+         border:1px solid #e6c36a; padding:8px 12px; display:none; }
+</style>
+</head>
+<body>
+<div id="msg"></div>
+<div id="map"></div>
+<div id="bar">
+  <div class="row">
+    <button id="play" aria-label="Play or pause">Play</button>
+    <input id="slider" type="range" min="0" max="1000" value="0" aria-label="Time">
+    <div id="clock">Loading</div>
+  </div>
+  <div id="legend">Detections so far. Circle size is fire radiative power (FRP).
+    <span style="background:var(--pal)"></span>Palisades
+    <span style="background:var(--eat)"></span>Eaton</div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const map = L.map('map').setView([34.12, -118.35], 10);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+  { attribution: '&copy; OpenStreetMap, &copy; CARTO. Fire data: NASA FIRMS', maxZoom: 18 }).addTo(map);
+
+const colors = { Palisades: '#c2410c', Eaton: '#1d4ed8' };
+const layer = L.layerGroup().addTo(map);
+let pts = [], t0, t1, timer = null;
+
+const fmt = ms => new Date(ms).toLocaleString('en-US',
+  { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' PT';
+
+function draw(ms) {
+  layer.clearLayers();
+  for (const p of pts) {
+    if (p.ms > ms) break;
+    L.circleMarker([p.lat, p.lon], {
+      radius: Math.max(3, Math.min(14, Math.sqrt(p.frp) * 1.2)),
+      color: colors[p.fire], weight: 1, fillOpacity: 0.35
+    }).bindTooltip(`${p.fire}: ${p.frp} MW<br>${fmt(p.ms)}<br>${p.src}`).addTo(layer);
+  }
+  document.getElementById('clock').textContent = fmt(ms);
+}
+
+const slider = document.getElementById('slider');
+const msAt = v => t0 + (t1 - t0) * v / 1000;
+slider.addEventListener('input', () => draw(msAt(+slider.value)));
+
+document.getElementById('play').addEventListener('click', e => {
+  if (timer) { clearInterval(timer); timer = null; e.target.textContent = 'Play'; return; }
+  e.target.textContent = 'Pause';
+  if (+slider.value >= 1000) slider.value = 0;
+  timer = setInterval(() => {
+    slider.value = Math.min(1000, +slider.value + 4);
+    draw(msAt(+slider.value));
+    if (+slider.value >= 1000) { clearInterval(timer); timer = null; e.target.textContent = 'Play'; }
+  }, 80);
+});
+
+fetch('firms_points.json')
+  .then(r => { if (!r.ok) throw new Error('missing'); return r.json(); })
+  .then(data => {
+    pts = data.map(d => ({ ...d, ms: new Date(d.t).getTime() })).sort((a, b) => a.ms - b.ms);
+    t0 = pts[0].ms; t1 = pts[pts.length - 1].ms;
+    draw(t1);
+    slider.value = 1000;
+  })
+  .catch(() => {
+    const m = document.getElementById('msg');
+    m.style.display = 'block';
+    m.textContent = 'No fire data found. Run src/download_firms.py and src/build_map_data.py first.';
+    document.getElementById('clock').textContent = 'No data';
+  });
+</script>
+</body>
+</html>
